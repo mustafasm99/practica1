@@ -10,3 +10,7 @@ backend/logs/
 *.sqlite*
 .pytest_cache/
 .ruff_cache/
+# Real production settings live only on the server (see deploy/README.md).
+deploy/.env
+deploy/.release
+deploy/backups/

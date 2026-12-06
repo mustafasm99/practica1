@@ -1,0 +1,46 @@
+# Production stack, run on the server by deploy.sh. Images come from GitHub Container Registry;
+# settings come from .env next to this file (copy .env.production.example).
+# IMAGE_REGISTRY and APP_VERSION are set by deploy.sh for each release.
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-helpdesk}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      retries: 10
+
+  api:
+    image: ${IMAGE_REGISTRY:?set by deploy.sh}/helpdesk-api:${APP_VERSION:?set by deploy.sh}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_VERSION: ${APP_VERSION}
+      # Built from parts so any character is allowed in the password.
+      DATABASE_TYPE: postgres
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+      DATABASE_USERNAME: ${POSTGRES_USER}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABASE_NAME: ${POSTGRES_DB:-helpdesk}
+    # No published port: only the web container (nginx) talks to the API.
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    image: ${IMAGE_REGISTRY}/helpdesk-web:${APP_VERSION}
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-80}:80"
+    depends_on:
+      - api
+
+volumes:
+  db-data:

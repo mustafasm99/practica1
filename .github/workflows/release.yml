@@ -1,0 +1,188 @@
+# Publishing a GitHub release deploys it to the production server:
+#   1. checks  - the same lint, tests and builds as CI
+#   2. images  - build the API and web images, push them to GitHub Container Registry,
+#                tagged with the release tag (and "latest" unless it is a pre-release)
+#   3. deploy  - SSH to the server and run deploy/deploy.sh (backup, pull, start, health check,
+#                automatic rollback), then check the public URL
+#
+# To redeploy or roll back to an earlier release: Actions > Release > Run workflow, enter its tag.
+# Setup (server, secrets, variables): see deploy/README.md.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing release tag to deploy again, e.g. v1.2.0 (its images must already exist)
+        required: true
+
+# One deploy at a time; a newer release waits for the running one instead of cancelling it.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.event.release.tag_name || inputs.version }}
+
+jobs:
+  checks:
+    name: 1. Checks
+    if: github.event_name == 'release'
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    name: 2. Image ${{ matrix.name }}
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: api
+            context: backend
+          - name: web
+            context: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name and tags
+        id: image
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+          NAME: ${{ matrix.name }}
+        run: |
+          [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "::error::Release tag '$VERSION' is not a valid image tag (use e.g. v1.2.0)"; exit 1; }
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/helpdesk-$NAME"
+          {
+            echo "tags<<EOF"
+            echo "$image:$VERSION"
+            [[ "$PRERELEASE" == true ]] || echo "$image:latest"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: 3. Deploy
+    needs: images
+    # Runs after a successful build, or alone when redeploying an existing release by hand.
+    if: ${{ !cancelled() && (needs.images.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.images.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    permissions:
+      contents: read
+      packages: read # lets the server pull the images with this job's short-lived token
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/helpdesk' }}
+      APP_URL: ${{ vars.APP_URL }}
+    steps:
+      # The deploy files of the version being deployed (matters when rolling back).
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.VERSION }}
+
+      - name: Check configuration
+        run: |
+          missing=()
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing secrets in the 'production' environment: ${missing[*]}. See deploy/README.md."
+            exit 1
+          fi
+          [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "::error::'$VERSION' is not a valid release tag"; exit 1; }
+          echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+          echo "Deploying $VERSION to $DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH"
+
+      - name: Set up SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host target
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            Port $DEPLOY_PORT
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 20
+          EOF
+          ssh target true
+
+      - name: Upload deploy files
+        run: |
+          ssh target "mkdir -p $(printf %q "$DEPLOY_PATH")"
+          scp deploy/docker-compose.prod.yml deploy/deploy.sh deploy/.env.production.example "target:$DEPLOY_PATH/"
+
+      - name: Run deploy.sh on the server
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | ssh target "docker login ghcr.io -u $(printf %q "$GITHUB_ACTOR") --password-stdin" > /dev/null
+          set +e
+          ssh target "cd $(printf %q "$DEPLOY_PATH") && bash deploy.sh $(printf %q "$VERSION") $(printf %q "$REGISTRY")"
+          status=$?
+          ssh target "docker logout ghcr.io" > /dev/null
+          exit $status
+
+      - name: Check the public URL
+        if: env.APP_URL != ''
+        run: |
+          for attempt in $(seq 1 10); do
+            body="$(curl -fsS --max-time 10 "${APP_URL%/}/health" || true)"
+            if [[ "$body" == *"\"version\":\"$VERSION\""* ]]; then
+              echo "Live: $body"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::$APP_URL/health does not report $VERSION (last answer: ${body:-none})"
+          exit 1
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### ${{ job.status == 'success' && 'Deployed' || 'Deploy failed:' }} \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Server: \`$DEPLOY_HOST:$DEPLOY_PATH\` · Images: \`$REGISTRY/helpdesk-{api,web}:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$APP_URL" ]]; then echo "App: $APP_URL" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
