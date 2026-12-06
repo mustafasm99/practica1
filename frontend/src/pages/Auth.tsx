@@ -2,13 +2,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 
-import { ApiError, type User, api } from "../api";
+import { type ApiError, api, type User } from "../api";
 import { Field, FormError, focusFirstError } from "../components/Field";
 import { useMe } from "../session";
 
 function safeNext(value: string | null): string {
   // Only same-site paths: never redirect to another origin after sign-in.
-  return value && value.startsWith("/") && !value.startsWith("//") ? value : "/tickets";
+  return value?.startsWith("/") && !value.startsWith("//") ? value : "/tickets";
 }
 
 function AuthLayout({ title, intro, stubLabel, children, footer }: { title: string; intro: string; stubLabel: string; children: ReactNode; footer: ReactNode }) {

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { type Notification, type Page, api } from "../api";
+import { api, type Notification, type Page } from "../api";
 import { formatAgo } from "../format";
 
 export function Notifications() {

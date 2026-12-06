@@ -1,8 +1,7 @@
 # Publishing a GitHub release deploys it to the production server:
-#   1. checks  - the same lint, tests and builds as CI
-#   2. images  - build the API and web images, push them to GitHub Container Registry,
-#                tagged with the release tag (and "latest" unless it is a pre-release)
-#   3. deploy  - SSH to the server and run deploy/deploy.sh (backup, pull, start, health check,
+#   1. CI      - the whole CI workflow (lint, tests, image smoke test), which also publishes the
+#                images to GitHub Container Registry tagged 1.2.3, 1.2, v1.2.3 and latest
+#   2. deploy  - SSH to the server and run deploy/deploy.sh (backup, pull, start, health check,
 #                automatic rollback), then check the public URL
 #
 # To redeploy or roll back to an earlier release: Actions > Release > Run workflow, enter its tag.
@@ -31,67 +30,18 @@ env:
 
 jobs:
   checks:
-    name: 1. Checks
+    name: 1. CI and images
     if: github.event_name == 'release'
     uses: ./.github/workflows/ci.yml
-
-  images:
-    name: 2. Image ${{ matrix.name }}
-    needs: checks
-    runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
-    strategy:
-      matrix:
-        include:
-          - name: api
-            context: backend
-          - name: web
-            context: frontend
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Image name and tags
-        id: image
-        env:
-          PRERELEASE: ${{ github.event.release.prerelease }}
-          NAME: ${{ matrix.name }}
-        run: |
-          [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "::error::Release tag '$VERSION' is not a valid image tag (use e.g. v1.2.0)"; exit 1; }
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/helpdesk-$NAME"
-          {
-            echo "tags<<EOF"
-            echo "$image:$VERSION"
-            [[ "$PRERELEASE" == true ]] || echo "$image:latest"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/build-push-action@v6
-        with:
-          context: ${{ matrix.context }}
-          push: true
-          tags: ${{ steps.image.outputs.tags }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ env.VERSION }}
-            org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      packages: write # CI publishes the release images
 
   deploy:
-    name: 3. Deploy
-    needs: images
-    # Runs after a successful build, or alone when redeploying an existing release by hand.
-    if: ${{ !cancelled() && (needs.images.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.images.result == 'skipped')) }}
+    name: 2. Deploy
+    needs: checks
+    # Runs after CI passes, or alone when redeploying an existing release by hand.
+    if: ${{ !cancelled() && (needs.checks.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.checks.result == 'skipped')) }}
     runs-on: ubuntu-latest
     environment:
       name: production

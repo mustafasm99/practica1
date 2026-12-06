@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 
-import { ApiError, type User, api } from "../api";
+import { ApiError, api, type User } from "../api";
 import { Field, FormError, focusFirstError } from "../components/Field";
 import { useAgents, useToast, useUser } from "../session";
 

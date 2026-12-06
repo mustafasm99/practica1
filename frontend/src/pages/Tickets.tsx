@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useMatch, useSearchParams } from "react-router-dom";
 
-import { PRIORITY_LABEL, type Page, STATUS_LABEL, type Ticket, type TicketPriority, type TicketStatus, api, query } from "../api";
+import { api, type Page, PRIORITY_LABEL, query, STATUS_LABEL, type Ticket, type TicketPriority, type TicketStatus } from "../api";
 import { StubTab } from "../components/Stub";
 import { formatAgo, formatNumber } from "../format";
 import { useAgents } from "../session";
@@ -41,7 +41,7 @@ function TicketList() {
 
   const withParams = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(changes)) (v ? next.set(k, v) : next.delete(k));
+    for (const [k, v] of Object.entries(changes)) v ? next.set(k, v) : next.delete(k);
     if (!("page" in changes)) next.delete("page");
     return `?${next.toString()}`.replace(/\?$/, "");
   };
@@ -59,7 +59,12 @@ function TicketList() {
       <div className="filters">
         <nav className="segmented" aria-label="Filter by status">
           {STATUSES.map((s) => (
-            <Link key={s || "all"} to={{ pathname: "/tickets", search: withParams({ status: s || null }) }} aria-current={s === status ? "page" : undefined} data-status={s || undefined}>
+            <Link
+              key={s || "all"}
+              to={{ pathname: "/tickets", search: withParams({ status: s || null }) }}
+              aria-current={s === status ? "page" : undefined}
+              data-status={s || undefined}
+            >
               {s ? STATUS_LABEL[s] : "All"}
             </Link>
           ))}

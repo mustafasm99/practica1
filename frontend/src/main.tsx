@@ -6,14 +6,14 @@ import "./styles.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { Link, Navigate, RouterProvider, createBrowserRouter } from "react-router-dom";
+import { createBrowserRouter, Link, Navigate, RouterProvider } from "react-router-dom";
 
 import { ApiError } from "./api";
 import { Shell } from "./components/Shell";
 import { SignIn, SignUp } from "./pages/Auth";
+import { Team } from "./pages/Team";
 import { NewTicket, TicketDetail } from "./pages/TicketDetail";
 import { TicketsLayout } from "./pages/Tickets";
-import { Team } from "./pages/Team";
 import { Platform, Usage } from "./pages/Usage";
 import { RequireSignIn, ToastProvider } from "./session";
 
@@ -64,7 +64,10 @@ const router = createBrowserRouter([
   { path: "*", element: <NotFound /> },
 ]);
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root");
+if (!root) throw new Error('index.html needs <div id="root">');
+
+createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>

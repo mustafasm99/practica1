@@ -67,8 +67,14 @@ Locally (SQLite, Python 3.12+):
 
 Tests and lint (the same checks CI runs):
 
-    pytest -q
+    pytest tests/unit -q          # no database
+    pytest tests/integration -q   # the API end to end, on a temporary SQLite file
     ruff check . && ruff format --check .
+
+CI runs the integration tests against PostgreSQL. To do the same locally:
+
+    docker run -d --name test-pg -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=helpdesk_test -p 55432:5432 postgres:17-alpine
+    TEST_DATABASE_URL=postgresql://test:test@localhost:55432/helpdesk_test pytest tests/integration -q
 
 New table? Add the model, import it in `app/models/__init__.py`, then
 `alembic revision --autogenerate -m "..."`.

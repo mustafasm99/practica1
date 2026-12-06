@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 
-import { type Tenant, api } from "../api";
+import { api, type Tenant } from "../api";
 import { useSignOut, useUser } from "../session";
 import { Notifications } from "./Notifications";
 

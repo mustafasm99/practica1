@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, createContext, useCallback, useContext, useRef, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 
-import { ApiError, type Page, type User, api } from "./api";
+import { ApiError, api, type Page, type User } from "./api";
 
 export function useMe() {
   return useQuery({

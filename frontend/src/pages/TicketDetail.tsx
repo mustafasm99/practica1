@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
-import { ApiError, PRIORITY_LABEL, STATUS_LABEL, type Ticket, type TicketPriority, type TicketStatus, api } from "../api";
+import { ApiError, api, PRIORITY_LABEL, STATUS_LABEL, type Ticket, type TicketPriority, type TicketStatus } from "../api";
 import { Field, FormError, focusFirstError } from "../components/Field";
 import { StubTab } from "../components/Stub";
 import { formatDateTime } from "../format";
@@ -52,6 +52,12 @@ function TicketEditor({ ticket }: { ticket: Ticket }) {
   const [dirty, setDirty] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+
+  // Opening the delete confirmation puts focus on the safe choice.
+  useEffect(() => {
+    if (confirmDelete) keepButton.current?.focus();
+  }, [confirmDelete]);
 
   const save = useMutation({
     mutationFn: (changes: Partial<Pick<Ticket, "subject" | "description" | "status" | "priority" | "assignee_id">>) =>
@@ -130,7 +136,12 @@ function TicketEditor({ ticket }: { ticket: Ticket }) {
             <select
               value={ticket.assignee_id ?? ""}
               disabled={save.isPending}
-              onChange={(e) => save.mutate({ assignee_id: e.target.value ? Number(e.target.value) : null }, { onSuccess: (t) => toast(t.assignee_id ? `Assigned to ${nameOf(t.assignee_id)}` : "Ticket unassigned") })}
+              onChange={(e) =>
+                save.mutate(
+                  { assignee_id: e.target.value ? Number(e.target.value) : null },
+                  { onSuccess: (t) => toast(t.assignee_id ? `Assigned to ${nameOf(t.assignee_id)}` : "Ticket unassigned") },
+                )
+              }
             >
               <option value="">Unassigned</option>
               {agents?.data
@@ -146,7 +157,16 @@ function TicketEditor({ ticket }: { ticket: Ticket }) {
 
         <form ref={form} className="ticket-form" onSubmit={onSave} onChange={() => setDirty(true)} noValidate>
           <Field label="Subject" name="subject" defaultValue={ticket.subject} required maxLength={200} autoComplete="off" error={saveError?.fields.subject} />
-          <Field label="Description" name="description" multiline rows={8} defaultValue={ticket.description} maxLength={5000} autoComplete="off" error={saveError?.fields.description} />
+          <Field
+            label="Description"
+            name="description"
+            multiline
+            rows={8}
+            defaultValue={ticket.description}
+            maxLength={5000}
+            autoComplete="off"
+            error={saveError?.fields.description}
+          />
           <FormError message={saveError && !Object.keys(saveError.fields).length ? saveError.message : undefined} />
           <div className="form-actions">
             <button type="submit" className="button primary" disabled={save.isPending}>
@@ -167,15 +187,15 @@ function TicketEditor({ ticket }: { ticket: Ticket }) {
 
         <div className="danger-zone">
           {confirmDelete ? (
-            <div className="confirm" role="group" aria-label="Confirm delete">
-              <p>Delete ticket #{ticket.id}? This can't be undone.</p>
+            <fieldset className="confirm">
+              <legend>Delete ticket #{ticket.id}? This can't be undone.</legend>
               <button type="button" className="button danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
                 {remove.isPending ? "Deleting…" : "Delete Ticket"}
               </button>
-              <button type="button" className="button" onClick={() => setConfirmDelete(false)} autoFocus>
+              <button type="button" className="button" ref={keepButton} onClick={() => setConfirmDelete(false)}>
                 Keep It
               </button>
-            </div>
+            </fieldset>
           ) : (
             <button type="button" className="link-button danger-text" onClick={() => setConfirmDelete(true)}>
               Delete Ticket…
@@ -221,8 +241,26 @@ export function NewTicket() {
         <CloseLink />
       </div>
       <form ref={form} className="pane-pad ticket-form" onSubmit={onSubmit} noValidate>
-        <Field label="Subject" name="subject" required maxLength={200} autoComplete="off" placeholder="Printer on floor 2 won't print…" error={error?.fields.subject} autoFocus={window.matchMedia("(pointer: fine)").matches} />
-        <Field label="Description" name="description" multiline rows={7} maxLength={5000} autoComplete="off" placeholder="What happened, who reported it, what you've tried…" error={error?.fields.description} />
+        <Field
+          label="Subject"
+          name="subject"
+          required
+          maxLength={200}
+          autoComplete="off"
+          placeholder="Printer on floor 2 won't print…"
+          error={error?.fields.subject}
+          autoFocus={window.matchMedia("(pointer: fine)").matches}
+        />
+        <Field
+          label="Description"
+          name="description"
+          multiline
+          rows={7}
+          maxLength={5000}
+          autoComplete="off"
+          placeholder="What happened, who reported it, what you've tried…"
+          error={error?.fields.description}
+        />
         <fieldset className="priority-choice">
           <legend>Priority</legend>
           {(["low", "medium", "high"] as TicketPriority[]).map((p) => (

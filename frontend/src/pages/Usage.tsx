@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { type Usage as UsageData, api } from "../api";
+import { api, type Usage as UsageData } from "../api";
 import { formatNumber } from "../format";
 
 /** Open, in progress and closed as one proportional bar, with the figures beside it. */

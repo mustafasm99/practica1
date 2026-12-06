@@ -7,17 +7,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install -r requirements.txt
-
-# Run as an unprivileged user.
-RUN useradd --system --uid 10001 --home /app app
-COPY --chown=app:app . .
-RUN mkdir -p data logs && chown -R app:app data logs
-USER app
+# Dependencies, and an unprivileged user to run as.
+RUN pip install --no-cache-dir -r requirements.txt     && useradd --system --uid 10001 --home /app app     && mkdir -p data logs     && chown 10001:10001 data logs
+COPY --chown=10001:10001 . .
+USER 10001
 
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"
+  CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
 
 # --proxy-headers: behind a reverse proxy the client address comes from X-Forwarded-For,
 # so sign-in limits count per visitor. Only expose this port to the proxy.

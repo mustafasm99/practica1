@@ -4,9 +4,9 @@ Publishing a **GitHub release** deploys it to your Linux server automatically.
 
 ```mermaid
 flowchart LR
-    R["Publish release v1.2.0"] --> C["1. Checks<br/>lint · tests · builds"]
-    C --> I["2. Images<br/>push to ghcr.io"]
-    I --> D["3. Deploy over SSH<br/>deploy.sh"]
+    R["Publish release v1.2.0"] --> C["1. CI<br/>lint · tests · image smoke test"]
+    C --> I["Images pushed to ghcr.io<br/>1.2.0 · 1.2 · v1.2.0 · latest"]
+    I --> D["2. Deploy over SSH<br/>deploy.sh"]
     D --> U["Check public URL"]
 ```
 

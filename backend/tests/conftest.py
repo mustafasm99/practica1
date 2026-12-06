@@ -21,15 +21,24 @@ import pytest  # noqa: E402
 
 from app.core.security import login_limiter  # noqa: E402
 from app.db.engin import database  # noqa: E402
-from app.db.migrate import upgrade_to_head  # noqa: E402
+from app.db.migrate import downgrade_to_base, upgrade_to_head  # noqa: E402
 from app.main import app  # noqa: E402
 
 PASSWORD = "correct horse battery"
 
 
+# Integration tests use a fresh SQLite file per test by default. Set TEST_DATABASE_URL to run
+# them against PostgreSQL instead (CI does); that database is wiped before every test.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "").replace("postgresql://", "postgresql+asyncpg://", 1)
+
+
 @pytest.fixture
 def db_url(tmp_path) -> str:
     # Sync fixture: Alembic runs its own event loop.
+    if TEST_DATABASE_URL:
+        downgrade_to_base(TEST_DATABASE_URL)
+        upgrade_to_head(TEST_DATABASE_URL)
+        return TEST_DATABASE_URL
     url = f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}"
     upgrade_to_head(url)
     return url
