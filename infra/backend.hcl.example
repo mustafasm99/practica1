@@ -1,0 +1,8 @@
+# Copy to backend.hcl (git-ignored) with the values printed by the bootstrap stack:
+#   cd bootstrap && terraform output -raw backend_hcl > ../backend.hcl
+# Then: terraform init -backend-config=backend.hcl
+resource_group_name  = "helpdesk-tfstate-rg"
+storage_account_name = "helpdesktfstateXXXXXX"
+container_name       = "tfstate"
+key                  = "helpdesk/lab.tfstate"
+use_azuread_auth     = true

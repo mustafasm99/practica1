@@ -1,0 +1,42 @@
+#cloud-config
+# First boot of the app VM: mount the data disk, install Docker on it, prepare the deploy folder.
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+
+write_files:
+  # Docker keeps images and volumes (the PostgreSQL data) on the persistent data disk.
+  - path: /etc/docker/daemon.json
+    content: |
+      {
+        "data-root": "/srv/data/docker",
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "10m", "max-file": "3" }
+      }
+
+  - path: /usr/local/sbin/mount-data-disk.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # The data disk is attached just after the VM is created: wait for it.
+      set -euo pipefail
+      disk=/dev/disk/azure/scsi1/lun${data_disk_lun}
+      for attempt in $(seq 1 60); do
+        [ -e "$disk" ] && break
+        sleep 5
+      done
+      [ -e "$disk" ] || { echo "data disk not attached after 5 minutes" >&2; exit 1; }
+      # Format only a blank disk: an existing one keeps its data.
+      blkid "$disk" >/dev/null || mkfs.ext4 -q -L helpdesk-data "$disk"
+      mkdir -p /srv/data
+      grep -q 'LABEL=helpdesk-data' /etc/fstab || echo 'LABEL=helpdesk-data /srv/data ext4 defaults,nofail 0 2' >> /etc/fstab
+      mount -a
+
+runcmd:
+  - /usr/local/sbin/mount-data-disk.sh
+  - curl -fsSL https://get.docker.com | sh
+  - usermod -aG docker ${admin_username}
+  - mkdir -p /opt/helpdesk
+  - chown ${admin_username}:${admin_username} /opt/helpdesk
+  - touch /var/lib/cloud/instance/helpdesk-ready

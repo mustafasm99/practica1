@@ -1,7 +1,7 @@
 # Continuous integration. Runs on every push and pull request to main, and as the first stage
 # of a release (release.yml).
 #
-#   Lint     ruff (Python) · Biome + TypeScript (frontend) · hadolint (Dockerfiles)
+#   Lint     ruff (Python) · Biome + TypeScript (frontend) · hadolint (Dockerfiles) · terraform fmt/validate
 #   Test     backend unit · backend integration against PostgreSQL · frontend unit
 #   Images   build the API and web images, start them as the production stack and run the
 #            end-to-end smoke test, then publish them to GitHub Container Registry:
@@ -79,6 +79,26 @@ jobs:
           dockerfile: ${{ matrix.dockerfile }}
           failure-threshold: warning
 
+  lint-terraform:
+    name: Lint Terraform (${{ matrix.stack }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [infra, infra/bootstrap]
+    defaults:
+      run:
+        working-directory: ${{ matrix.stack }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Formatting
+        run: terraform fmt -check -recursive -diff
+      # Offline: no backend, no Azure credentials needed.
+      - run: terraform init -backend=false -input=false
+      - name: Validate
+        run: terraform validate
+
   # ---------------------------------------------------------------- Test ----
   test-backend-unit:
     name: Backend unit tests
@@ -148,7 +168,7 @@ jobs:
   # -------------------------------------------------------------- Images ----
   images:
     name: Build, test and publish images
-    needs: [lint-backend, lint-frontend, lint-dockerfiles, test-backend-unit, test-backend-integration, test-frontend]
+    needs: [lint-backend, lint-frontend, lint-dockerfiles, lint-terraform, test-backend-unit, test-backend-integration, test-frontend]
     runs-on: ubuntu-latest
     permissions:
       contents: read
