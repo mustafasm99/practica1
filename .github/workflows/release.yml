@@ -1,11 +1,13 @@
-# Publishing a GitHub release deploys it to the production server:
-#   1. CI      - the whole CI workflow (lint, tests, image smoke test), which also publishes the
-#                images to GitHub Container Registry tagged 1.2.3, 1.2, v1.2.3 and latest
-#   2. deploy  - SSH to the server and run deploy/deploy.sh (backup, pull, start, health check,
-#                automatic rollback), then check the public URL
+# Publishing a GitHub release deploys it to production:
+#   1. CI      the whole CI workflow (lint, tests, image smoke test), which also publishes the
+#              images to GitHub Container Registry tagged 1.2.3, 1.2 and v1.2.3
+#   2. CD      the CD workflow with the release tag: Reconciler audit (terraform plan), then the
+#              deploy to the Azure VM (see cd.yml)
 #
+# Every push to main is already deployed by cd.yml (images tagged sha-<commit>); a release
+# deploys the same code under its version number.
 # To redeploy or roll back to an earlier release: Actions > Release > Run workflow, enter its tag.
-# Setup (server, secrets, variables): see deploy/README.md.
+# Setup: docs/CD.md.
 name: Release
 
 on:
@@ -17,16 +19,11 @@ on:
         description: Existing release tag to deploy again, e.g. v1.2.0 (its images must already exist)
         required: true
 
-# One deploy at a time; a newer release waits for the running one instead of cancelling it.
-concurrency:
-  group: deploy-production
-  cancel-in-progress: false
+# No concurrency group here: cd.yml holds the "deploy-production" group itself (sharing it
+# between caller and called workflow would make them wait for each other forever).
 
 permissions:
   contents: read
-
-env:
-  VERSION: ${{ github.event.release.tag_name || inputs.version }}
 
 jobs:
   checks:
@@ -38,101 +35,15 @@ jobs:
       packages: write # CI publishes the release images
 
   deploy:
-    name: 2. Deploy
+    name: 2. CD
     needs: checks
     # Runs after CI passes, or alone when redeploying an existing release by hand.
     if: ${{ !cancelled() && (needs.checks.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.checks.result == 'skipped')) }}
-    runs-on: ubuntu-latest
-    environment:
-      name: production
-      url: ${{ vars.APP_URL }}
+    uses: ./.github/workflows/cd.yml
+    with:
+      version: ${{ github.event.release.tag_name || inputs.version }}
+    secrets: inherit
     permissions:
       contents: read
-      packages: read # lets the server pull the images with this job's short-lived token
-    env:
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
-      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/helpdesk' }}
-      APP_URL: ${{ vars.APP_URL }}
-    steps:
-      # The deploy files of the version being deployed (matters when rolling back).
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.VERSION }}
-
-      - name: Check configuration
-        run: |
-          missing=()
-          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
-            [[ -n "${!name}" ]] || missing+=("$name")
-          done
-          if (( ${#missing[@]} )); then
-            echo "::error::Missing secrets in the 'production' environment: ${missing[*]}. See deploy/README.md."
-            exit 1
-          fi
-          [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "::error::'$VERSION' is not a valid release tag"; exit 1; }
-          echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
-          echo "Deploying $VERSION to $DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH"
-
-      - name: Set up SSH
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host target
-            HostName $DEPLOY_HOST
-            User $DEPLOY_USER
-            Port $DEPLOY_PORT
-            IdentityFile ~/.ssh/deploy_key
-            IdentitiesOnly yes
-            BatchMode yes
-            StrictHostKeyChecking yes
-            ConnectTimeout 20
-          EOF
-          ssh target true
-
-      - name: Upload deploy files
-        run: |
-          ssh target "mkdir -p $(printf %q "$DEPLOY_PATH")"
-          scp deploy/docker-compose.prod.yml deploy/deploy.sh deploy/.env.production.example "target:$DEPLOY_PATH/"
-
-      - name: Run deploy.sh on the server
-        env:
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          printf '%s' "$REGISTRY_TOKEN" | ssh target "docker login ghcr.io -u $(printf %q "$GITHUB_ACTOR") --password-stdin" > /dev/null
-          set +e
-          ssh target "cd $(printf %q "$DEPLOY_PATH") && bash deploy.sh $(printf %q "$VERSION") $(printf %q "$REGISTRY")"
-          status=$?
-          ssh target "docker logout ghcr.io" > /dev/null
-          exit $status
-
-      - name: Check the public URL
-        if: env.APP_URL != ''
-        run: |
-          for attempt in $(seq 1 10); do
-            body="$(curl -fsS --max-time 10 "${APP_URL%/}/health" || true)"
-            if [[ "$body" == *"\"version\":\"$VERSION\""* ]]; then
-              echo "Live: $body"
-              exit 0
-            fi
-            sleep 6
-          done
-          echo "::error::$APP_URL/health does not report $VERSION (last answer: ${body:-none})"
-          exit 1
-
-      - name: Summary
-        if: always()
-        run: |
-          echo "### ${{ job.status == 'success' && 'Deployed' || 'Deploy failed:' }} \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "Server: \`$DEPLOY_HOST:$DEPLOY_PATH\` · Images: \`$REGISTRY/helpdesk-{api,web}:$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$APP_URL" ]]; then echo "App: $APP_URL" >> "$GITHUB_STEP_SUMMARY"; fi
-
-      - name: Remove SSH key
-        if: always()
-        run: rm -f ~/.ssh/deploy_key
+      id-token: write # OIDC sign-in to Azure
+      packages: read # the VM pulls the images with the job's short-lived token

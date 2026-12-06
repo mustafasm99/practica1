@@ -1,12 +1,15 @@
 # Deploying the Helpdesk
 
-Publishing a **GitHub release** deploys it to your Linux server automatically.
+Every push to `main` that passes CI, and every **GitHub release**, is deployed automatically
+to the Azure VM created by [infra/](../infra). The pipeline, its secrets, its permissions and
+GDPR are described in **[docs/CD.md](../docs/CD.md)**, which also covers the one-time setup.
 
 ```mermaid
 flowchart LR
-    R["Publish release v1.2.0"] --> C["1. CI<br/>lint · tests · image smoke test"]
-    C --> I["Images pushed to ghcr.io<br/>1.2.0 · 1.2 · v1.2.0 · latest"]
-    I --> D["2. Deploy over SSH<br/>deploy.sh"]
+    R["push to main / release v1.2.0"] --> C["CI<br/>lint · tests · image smoke test"]
+    C --> I["Images pushed to ghcr.io<br/>sha-1a2b3c4 / 1.2.0 · v1.2.0"]
+    I --> A["CD 1. Reconciler audit<br/>terraform plan"]
+    A --> D["CD 2. Deploy over SSH<br/>deploy.sh"]
     D --> U["Check public URL"]
 ```
 
@@ -22,16 +25,24 @@ On the server, [deploy.sh](deploy.sh) runs these steps:
 
 | File | Where | What |
 |------|-------|------|
-| [.github/workflows/release.yml](../.github/workflows/release.yml) | GitHub | The pipeline above |
+| [.github/workflows/cd.yml](../.github/workflows/cd.yml) | GitHub | Audit and deploy (after CI on `main`, or from a release) |
+| [.github/workflows/release.yml](../.github/workflows/release.yml) | GitHub | Release: CI, then cd.yml with the release tag |
 | [docker-compose.prod.yml](docker-compose.prod.yml) | Server (copied on every deploy) | PostgreSQL + API + web. Only the web port is published. |
 | [deploy.sh](deploy.sh) | Server (copied on every deploy) | The deploy steps |
-| [.env.production.example](.env.production.example) | Server, as `.env` | All production settings. You create `.env` once; CI never changes it. |
+| [.env.production.example](.env.production.example) | Server, as `.env` | All production settings. CD uploads it from the `PRODUCTION_ENV` secret; without that secret, the `.env` already on the server is used. |
 
 ## One-time setup
 
+**On the Azure infrastructure of [infra/](../infra), follow [docs/CD.md §4](../docs/CD.md#4-setup-once) instead:**
+- cloud-init prepares the VM (steps 1–2 below).
+- The `.env` comes from a GitHub secret (step 3).
+- GitHub signs in to Azure with OIDC (step 4).
+
+The steps below are for deploying by hand to any other Linux server.
+
 ### 1. Prepare the server
 
-You need any Linux machine with Docker, for example an Azure VM, AWS EC2 or DigitalOcean droplet.
+You need any Linux machine with Docker, for example an AWS EC2 instance or a DigitalOcean droplet.
 
 ```bash
 # Docker Engine + Compose plugin, and curl
@@ -80,7 +91,11 @@ You have two options:
 - For a plain-HTTP demo, set `PROJECT_STATUS=development` and `SESSION_COOKIE_SECURE=false`.
   Otherwise nobody can sign in.
 
-### 4. Configure GitHub
+### 4. Configure GitHub (any other server)
+
+The CD workflow is built for the Azure infrastructure: it takes the server's address and host
+key from Azure. For another server, run `deploy.sh` by hand (see the end of this page), or adapt cd.yml.
+The settings it used before Hito 4:
 
 Go to **Settings → Environments → New environment** and name it `production`. Then add:
 
@@ -105,7 +120,7 @@ The server pulls them with the workflow's own short-lived token, so it needs no 
 1. Merge your work into `main` (CI must pass).
 2. On GitHub: **Releases → Draft a new release → Choose a tag**. Type a new tag such as
    `v1.0.0`, target `main`, then **Publish release**.
-3. Watch **Actions → Release**. The run summary shows the deployed version.
+3. Watch **Actions → Release**. Its **2. CD** job runs the audit, then the deploy. The run summary shows the deployed version.
 
 Pre-releases deploy too, but don't move the `latest` image tag.
 
@@ -115,6 +130,7 @@ The script rolls back by itself when a new version doesn't become healthy.
 
 To go back to an earlier release on purpose: **Actions → Release → Run workflow**, then enter
 its tag (for example `v1.0.0`). This skips the build and deploys the existing images.
+**Actions → CD → Run workflow** does the same, and also accepts a commit build such as `sha-1a2b3c4`.
 
 Rolling back the code doesn't undo database migrations. If a release changed the database,
 restore the backup taken before it:

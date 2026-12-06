@@ -4,7 +4,7 @@ output "resource_group" {
 }
 
 output "public_ip" {
-  description = "The app VM's address. Use it as DEPLOY_HOST for the release workflow."
+  description = "The app VM's address. The CD workflow reads it from the state."
   value       = module.compute.public_ip
 }
 
@@ -39,4 +39,9 @@ output "private_nsg_name" {
 
 output "data_disk" {
   value = "${module.persistence.disk_name} (${module.persistence.disk_size_gb} GB)"
+}
+
+output "location" {
+  description = "GDPR: the EU region holding the VM and the data disk."
+  value       = azurerm_resource_group.main.location
 }

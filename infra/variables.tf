@@ -6,9 +6,14 @@ variable "subscription_id" {
 }
 
 variable "location" {
-  description = "Azure region. Azure for Students only allows some regions: see README if apply is refused."
+  description = "Azure region. GDPR: only regions inside the European Union are accepted."
   type        = string
   default     = "westeurope"
+
+  validation {
+    condition     = contains(local.eu_regions, var.location)
+    error_message = "GDPR: the infrastructure and its data must stay in the EU. Use one of the regions in locals.tf (eu_regions)."
+  }
 }
 
 variable "project" {
@@ -38,8 +43,14 @@ variable "admin_source_cidrs" {
   }
 }
 
+variable "ssh_public_key" {
+  description = "Public SSH key (the whole ssh-ed25519 AAAA... line). Set it here so CI plans with exactly the same value."
+  type        = string
+  default     = null
+}
+
 variable "ssh_public_key_path" {
-  description = "Public key for SSH to the VM (create one with: ssh-keygen -t ed25519)."
+  description = "Used only when ssh_public_key is not set: file with the public key (ssh-keygen -t ed25519)."
   type        = string
   default     = "~/.ssh/id_ed25519.pub"
 }
@@ -60,4 +71,18 @@ variable "owner" {
   description = "Who to ask about these resources (tag)."
   type        = string
   default     = "student"
+}
+
+# ---- Continuous deployment (Hito 4) --------------------------------------------
+
+variable "cicd_principal_id" {
+  description = "Principal (object) ID of the GitHub Actions identity from ./bootstrap (output cicd_principal_id). Null: no CD access."
+  type        = string
+  default     = null
+}
+
+variable "cicd_can_reconcile" {
+  description = "false: CD only audits drift and blocks the deploy (least privilege). true: CD may also apply Terraform to reconcile drift (Contributor on the resource group)."
+  type        = bool
+  default     = false
 }

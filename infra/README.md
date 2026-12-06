@@ -34,12 +34,16 @@ flowchart TB
 | Compute | [modules/compute](modules/compute) | Ubuntu 24.04 VM (`Standard_B1s`), static public IP, network interface. cloud-init installs Docker and prepares `/opt/helpdesk` for [deploy.sh](../deploy/deploy.sh). |
 | Persistence | [modules/persistence](modules/persistence) | Managed data disk (block storage), mounted at `/srv/data`. Docker keeps its volumes there, including PostgreSQL's data. |
 | Remote state | [bootstrap](bootstrap) | Storage account and container for the state, with versioning. Access is through Azure AD only (no shared keys). |
+| CD access (Hito 4) | [modules/cicd-access](modules/cicd-access), [bootstrap](bootstrap) | Managed identity that GitHub Actions signs in as with OIDC, with least-privilege roles on this resource group |
 
 **Least privilege:**
 - SSH is allowed only from the addresses in `admin_source_cidrs`. A validation rule refuses `0.0.0.0/0`.
 - The database port is reachable only from the app subnet.
 - The private subnet has no route to the internet, and its NSG blocks outbound internet traffic.
 - The VM accepts SSH keys only; password login is off.
+
+**GDPR:** `location` must be an EU region ([locals.tf](locals.tf)), and the Azure Policy
+"Allowed locations" on the resource group refuses anything created elsewhere. See [docs/CD.md §8](../docs/CD.md#8-gdpr-eu-data-residency).
 
 **Secrets:**
 - `terraform.tfvars` and `backend.hcl` are git-ignored; only the `*.example` files are committed.
@@ -85,10 +89,9 @@ terraform apply lab.tfplan
 Wait about 3 minutes after `apply` for cloud-init to install Docker. Then
 `ssh deploy@<public_ip> docker version` should work.
 
-To run the app on it, use the existing deploy pipeline ([deploy/README.md](../deploy/README.md)).
-`public_ip` is the `DEPLOY_HOST`, and `deploy` is the `DEPLOY_USER`. One caveat: GitHub-hosted
-runners SSH from changing addresses that `admin_source_cidrs` doesn't allow. Either run
-`deploy.sh` yourself over SSH, or install a self-hosted runner on the VM.
+To deploy the app to it automatically on every push to `main`, set up the CD pipeline:
+**[docs/CD.md](../docs/CD.md)** (Hito 4). It checks this stack for drift before each deploy.
+It opens SSH only for the runner's IP during the deploy, so `admin_source_cidrs` stays as it is.
 
 ---
 
@@ -192,6 +195,7 @@ Check real numbers in **Cost Management** and set a budget alert there (for exam
 
 | Problem | Fix |
 |---------|-----|
+| `Invalid value for variable` … `GDPR` | `location` must be one of the EU regions in [locals.tf](locals.tf). |
 | `RequestDisallowedByAzure` / `disallowed by policy` | Azure for Students only allows some regions. Find them with `az policy assignment list --query "[].parameters.listOfAllowedLocations.value" -o json`, then set `location` in `terraform.tfvars` and in the bootstrap. |
 | `SkuNotAvailable` for the VM | That size is sold out in the region: try `Standard_B1ms`/`Standard_B2s`, or another allowed region. |
 | `Error acquiring the state lock` | Another plan/apply is running, or one crashed. Wait, or run `terraform force-unlock <ID>` once you're sure nothing is running. |
@@ -202,10 +206,12 @@ Check real numbers in **Cost Management** and set a budget alert there (for exam
 
 ```
 infra/
-├── providers.tf  main.tf  variables.tf  outputs.tf     root module (resource group + 3 modules)
+├── providers.tf  main.tf  variables.tf  outputs.tf     root module (resource group, GDPR policy, modules)
+├── locals.tf                                           GDPR: the EU regions allowed
 ├── terraform.tfvars.example  backend.hcl.example       copy without .example (git-ignored)
 ├── modules/{network,compute,persistence}/              main.tf · variables.tf · outputs.tf
-├── bootstrap/                                          remote state storage
+├── modules/cicd-access/                                least-privilege roles for the CD pipeline (Hito 4)
+├── bootstrap/                                          remote state storage, CD identity (OIDC)
 ├── evidence/  docs/screenshots/                        experiment outputs
 └── .terraform.lock.hcl                                 pinned provider versions (committed)
 ```

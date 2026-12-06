@@ -1,0 +1,380 @@
+# Continuous deployment to the Azure infrastructure of Hito 3 (infra/).
+#
+#   1. audit   Reconciler audit: terraform plan -detailed-exitcode compares the real Azure
+#              resources with the code. Drift blocks the deploy (DRIFT_POLICY=block, default),
+#              or is reconciled first with terraform apply (DRIFT_POLICY=reconcile).
+#   2. deploy  Opens SSH for this runner's IP only, runs deploy/deploy.sh on the VM (backup,
+#              pull the immutable image tag, replace containers, health check, automatic
+#              rollback), checks the public URL, and always closes SSH again.
+#
+# Triggers: after the CI workflow succeeds for a push to main (deploys that commit's images,
+# tag sha-<commit>), from release.yml (deploys the release tag), or by hand.
+# Sign-in to Azure is OIDC: no Azure password or key is stored anywhere. Every other secret
+# lives in GitHub Secrets of the "production" environment. Setup: docs/CD.md.
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_call:
+    inputs:
+      version:
+        description: Image tag to deploy (a release tag such as v1.2.0)
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Image tag to deploy again, e.g. v1.2.0 or sha-1a2b3c4 (its images must exist in GHCR)
+        required: true
+
+# One deploy at a time; a newer one waits instead of cancelling a deploy halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: 1. Reconciler audit (terraform plan)
+    # After CI: only when CI passed, and only for pushes to main (never for pull requests).
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # OIDC token for Azure
+    outputs:
+      deploy: ${{ steps.decide.outputs.deploy }}
+      version: ${{ steps.release.outputs.version }}
+      deploy_ref: ${{ steps.release.outputs.deploy_ref }}
+      public_ip: ${{ steps.infra.outputs.public_ip }}
+      resource_group: ${{ steps.infra.outputs.resource_group }}
+      vm_name: ${{ steps.infra.outputs.vm_name }}
+      nsg_name: ${{ steps.infra.outputs.nsg_name }}
+    env:
+      # Terraform signs in to Azure (and to the state storage) with the job's OIDC token.
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      # The identity may not register providers (least privilege); they are registered already.
+      ARM_RESOURCE_PROVIDER_REGISTRATIONS: none
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      DRIFT_POLICY: ${{ vars.DRIFT_POLICY || 'block' }}
+    steps:
+      - name: Release to deploy
+        id: release
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HAS_AZURE: ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' }}
+          HAS_TERRAFORM: ${{ secrets.TERRAFORM_TFVARS != '' && secrets.TERRAFORM_BACKEND_HCL != '' }}
+          HAS_SSH: ${{ secrets.DEPLOY_SSH_KEY != '' }}
+        run: |
+          if [[ "$EVENT" == workflow_run ]]; then
+            # CI tagged this commit's images sha-<7 characters>.
+            version="sha-${HEAD_SHA::7}"; deploy_ref="$HEAD_SHA"; infra_ref="$HEAD_SHA"
+          else
+            version="$INPUT_VERSION"
+            # A release tag brings its own deploy files; a sha- tag uses those of the chosen branch.
+            if [[ "$version" == sha-* ]]; then deploy_ref="$GITHUB_SHA"; else deploy_ref="$version"; fi
+            # The audit always checks the infrastructure against the current code on main.
+            infra_ref="$DEFAULT_BRANCH"
+          fi
+          [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "::error::'$version' is not a valid image tag"; exit 1; }
+          [[ "$DRIFT_POLICY" =~ ^(block|reconcile)$ ]] || { echo "::error::Variable DRIFT_POLICY must be block or reconcile, not '$DRIFT_POLICY'"; exit 1; }
+
+          missing=()
+          [[ "$HAS_AZURE" == true ]] || missing+=(AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID)
+          [[ "$HAS_TERRAFORM" == true ]] || missing+=(TERRAFORM_TFVARS TERRAFORM_BACKEND_HCL)
+          [[ "$HAS_SSH" == true ]] || missing+=(DEPLOY_SSH_KEY)
+          ready=true
+          if (( ${#missing[@]} )); then
+            ready=false
+            message="CD is not configured: missing secrets in the 'production' environment: ${missing[*]} (see docs/CD.md)."
+            # After an ordinary push this is only a notice; an explicit release or redeploy must fail.
+            if [[ "$EVENT" == workflow_run ]]; then echo "::warning::$message Skipping the deploy."; else echo "::error::$message"; exit 1; fi
+          fi
+          {
+            echo "version=$version"
+            echo "deploy_ref=$deploy_ref"
+            echo "infra_ref=$infra_ref"
+            echo "ready=$ready"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release $version · deploy files from $deploy_ref · infrastructure code from $infra_ref · drift policy $DRIFT_POLICY"
+
+      - uses: actions/checkout@v4
+        if: steps.release.outputs.ready == 'true'
+        with:
+          ref: ${{ steps.release.outputs.infra_ref }}
+
+      - uses: hashicorp/setup-terraform@v3
+        if: steps.release.outputs.ready == 'true'
+        with:
+          terraform_wrapper: false # plain exit codes: -detailed-exitcode needs them
+
+      - name: Terraform configuration from secrets
+        if: steps.release.outputs.ready == 'true'
+        working-directory: infra
+        env:
+          TERRAFORM_TFVARS: ${{ secrets.TERRAFORM_TFVARS }}
+          TERRAFORM_BACKEND_HCL: ${{ secrets.TERRAFORM_BACKEND_HCL }}
+        run: |
+          umask 077
+          printf '%s\n' "$TERRAFORM_TFVARS" > terraform.tfvars
+          printf '%s\n' "$TERRAFORM_BACKEND_HCL" > backend.hcl
+
+      - name: terraform init
+        if: steps.release.outputs.ready == 'true'
+        working-directory: infra
+        run: terraform init -backend-config=backend.hcl -lockfile=readonly -no-color
+
+      - name: terraform plan -detailed-exitcode
+        id: plan
+        if: steps.release.outputs.ready == 'true'
+        working-directory: infra
+        run: |
+          set +e
+          # -lock-timeout: wait for a plan/apply someone else is running instead of failing.
+          terraform plan -detailed-exitcode -lock-timeout=5m -no-color -out=audit.tfplan
+          code=$?
+          set -e
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+          echo "terraform plan exit code: $code (0 = matches the code, 1 = error, 2 = differences)"
+          if (( code == 1 )); then echo "::error::terraform plan failed"; exit 1; fi
+
+      - name: Decide
+        id: decide
+        if: steps.release.outputs.ready == 'true'
+        working-directory: infra
+        env:
+          EXITCODE: ${{ steps.plan.outputs.exitcode }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          summary() { printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"; }
+          summary "### Reconciler audit" "" "\`terraform plan -detailed-exitcode\` exit code: **$EXITCODE** · drift policy: **$DRIFT_POLICY**" ""
+
+          state=in-sync
+          if [[ "$EXITCODE" == 2 ]]; then
+            terraform show -json audit.tfplan > audit.json
+            # What would change to make Azure match the code (ignoring outputs and data reads).
+            changes="$(jq -r '.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "\(.change.actions | join("+"))\t\(.address)"' audit.json)"
+            # What Terraform saw change outside Terraform (Portal, CLI...).
+            outside="$(jq -r '.resource_drift[]? | "\(.change.actions | join("+"))\t\(.address)"' audit.json)"
+            if [[ -z "$changes" ]]; then
+              state=in-sync # only outputs differ
+            elif jq -e '.resource_changes[]? | select(.address == "azurerm_resource_group.main" and .change.actions == ["create"])' audit.json > /dev/null; then
+              state=missing
+            else
+              state=drift
+              summary "| Action | Resource |" "|---|---|"
+              while IFS=$'\t' read -r action address; do summary "| $action | \`$address\` |"; done <<< "$changes"
+              if [[ -n "$outside" ]]; then
+                summary "" "Changed outside Terraform:" ""
+                while IFS=$'\t' read -r action address; do summary "- \`$address\` ($action)"; done <<< "$outside"
+              fi
+              summary ""
+            fi
+          fi
+
+          deploy=false
+          case "$state" in
+            in-sync)
+              summary "No drift: the infrastructure matches the code."
+              deploy=true ;;
+            missing)
+              message="The infrastructure does not exist (not applied yet, or destroyed after the lab session): nothing to deploy to. Run terraform apply in infra/ first."
+              summary "**Skipped:** $message"
+              if [[ "$EVENT" == workflow_run ]]; then echo "::warning::$message"; else echo "::error::$message"; exit 1; fi ;;
+            drift)
+              if [[ "$DRIFT_POLICY" == reconcile ]]; then
+                echo "::warning::Drift detected: reconciling with terraform apply before deploying."
+                terraform apply -lock-timeout=5m -no-color audit.tfplan
+                set +e
+                terraform plan -detailed-exitcode -lock-timeout=5m -no-color > /dev/null
+                code=$?
+                set -e
+                if (( code != 0 )); then echo "::error::Still not in sync after apply (exit code $code)."; exit 1; fi
+                summary "**Reconciled:** terraform apply undid the drift; a new plan returns exit code 0."
+                deploy=true
+              else
+                summary "**Deploy blocked:** the infrastructure differs from the code (manual change, or Terraform changes not applied yet)." \
+                  "Fix it with \`terraform apply\` in infra/, or set the variable DRIFT_POLICY=reconcile."
+                echo "::error::Drift detected: the deploy is blocked. Details in the job summary."
+                exit 1
+              fi ;;
+          esac
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
+      - name: Infrastructure outputs
+        id: infra
+        if: steps.decide.outputs.deploy == 'true'
+        working-directory: infra
+        run: |
+          {
+            echo "public_ip=$(terraform output -raw public_ip)"
+            echo "resource_group=$(terraform output -raw resource_group)"
+            echo "vm_name=$(terraform output -raw vm_name)"
+            echo "nsg_name=$(terraform output -raw public_nsg_name)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Region (GDPR, EU): $(terraform output -raw location)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove Terraform files
+        if: always()
+        run: rm -f infra/terraform.tfvars infra/backend.hcl infra/audit.tfplan infra/audit.json
+
+  deploy:
+    name: 2. Deploy ${{ needs.audit.outputs.version }}
+    needs: audit
+    if: needs.audit.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: http://${{ needs.audit.outputs.public_ip }}
+    permissions:
+      contents: read
+      id-token: write # OIDC token for Azure
+      packages: read # lets the VM pull the images with this job's short-lived token
+    env:
+      VERSION: ${{ needs.audit.outputs.version }}
+      HOST: ${{ needs.audit.outputs.public_ip }}
+      RESOURCE_GROUP: ${{ needs.audit.outputs.resource_group }}
+      VM_NAME: ${{ needs.audit.outputs.vm_name }}
+      NSG_NAME: ${{ needs.audit.outputs.nsg_name }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/helpdesk' }}
+      SSH_RULE: cd-ssh-runner
+    steps:
+      # The deploy files of the version being deployed (matters when rolling back).
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.audit.outputs.deploy_ref }}
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # The VM is recreated in each lab session, with a new host key. Read it through the
+      # authenticated Azure API instead of trusting whatever answers on port 22 the first time.
+      - name: Pin the VM's SSH host key
+        run: |
+          message="$(az vm run-command invoke -g "$RESOURCE_GROUP" -n "$VM_NAME" --command-id RunShellScript \
+            --scripts 'cat /etc/ssh/ssh_host_ed25519_key.pub' --query 'value[0].message' -o tsv)"
+          key="$(grep -Eo 'ssh-ed25519 [A-Za-z0-9+/=]+' <<< "$message" | head -n1)"
+          [[ -n "$key" ]] || { echo "::error::Could not read the VM's host key"; exit 1; }
+          install -m 700 -d ~/.ssh
+          echo "$HOST $key" > ~/.ssh/known_hosts
+          echo "Pinned $HOST $(ssh-keygen -lf ~/.ssh/known_hosts | cut -d' ' -f2)"
+
+      # SSH is normally open only to the admin's IP. Allow this runner's IP alone, until the
+      # last step of this job removes the rule again (it runs even when the deploy fails).
+      - name: Open SSH for this runner only
+        run: |
+          ip="$(curl -fsS --max-time 10 https://api.ipify.org)"
+          [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "::error::Unexpected runner IP '$ip'"; exit 1; }
+          az network nsg rule create -g "$RESOURCE_GROUP" --nsg-name "$NSG_NAME" -n "$SSH_RULE" \
+            --priority 120 --direction Inbound --access Allow --protocol Tcp \
+            --source-address-prefixes "$ip/32" --source-port-ranges '*' \
+            --destination-address-prefixes '*' --destination-port-ranges 22 \
+            --description "Temporary: GitHub Actions run $GITHUB_RUN_ID" --only-show-errors -o none
+          echo "SSH open for $ip/32 (rule $SSH_RULE)"
+
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          cat > ~/.ssh/config <<EOF
+          Host target
+            HostName $HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 10
+          EOF
+          # The new NSG rule takes a few seconds to apply.
+          for _ in $(seq 1 12); do
+            if ssh target true 2> /dev/null; then echo "SSH ready"; exit 0; fi
+            sleep 5
+          done
+          ssh target true
+
+      - name: Upload deploy files and settings
+        env:
+          PRODUCTION_ENV: ${{ secrets.PRODUCTION_ENV }}
+        run: |
+          # Variables in ssh commands expand here on purpose, quoted with printf %q (SC2029).
+          path="$(printf %q "$DEPLOY_PATH")"
+          # shellcheck disable=SC2029
+          ssh target "mkdir -p $path"
+          scp deploy/docker-compose.prod.yml deploy/deploy.sh deploy/.env.production.example "target:$DEPLOY_PATH/"
+          if [[ -n "$PRODUCTION_ENV" ]]; then
+            # Only readable by the deploy user; written in one step so it is never half there.
+            # shellcheck disable=SC2029
+            printf '%s\n' "$PRODUCTION_ENV" | ssh target "umask 077 && cat > $path/.env.new && mv $path/.env.new $path/.env"
+            echo "Uploaded .env from the PRODUCTION_ENV secret"
+          else
+            echo "::notice::No PRODUCTION_ENV secret: using the .env already on the server."
+          fi
+
+      - name: Run deploy.sh on the VM
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Variables in ssh commands expand here on purpose, quoted with printf %q (SC2029).
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          echo "REGISTRY=$registry" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2029
+          printf '%s' "$REGISTRY_TOKEN" | ssh target "docker login ghcr.io -u $(printf %q "$GITHUB_ACTOR") --password-stdin" > /dev/null
+          set +e
+          # shellcheck disable=SC2029
+          ssh target "cd $(printf %q "$DEPLOY_PATH") && bash deploy.sh $(printf %q "$VERSION") $(printf %q "$registry")"
+          status=$?
+          ssh target "docker logout ghcr.io" > /dev/null
+          exit $status
+
+      - name: Check the public URL
+        run: |
+          for _ in $(seq 1 10); do
+            body="$(curl -fsS --max-time 10 "http://$HOST/health" || true)"
+            if [[ "$body" == *"\"version\":\"$VERSION\""* ]]; then
+              curl -fsS --max-time 10 -o /dev/null "http://$HOST/" || { echo "::error::The web app at http://$HOST/ does not answer"; exit 1; }
+              echo "Live: $body"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::http://$HOST/health does not report $VERSION (last answer: ${body:-none})"
+          exit 1
+
+      - name: Close SSH
+        if: always()
+        run: |
+          if [[ -z "$NSG_NAME" ]]; then exit 0; fi
+          az network nsg rule delete -g "$RESOURCE_GROUP" --nsg-name "$NSG_NAME" -n "$SSH_RULE" --only-show-errors
+          remaining="$(az network nsg rule list -g "$RESOURCE_GROUP" --nsg-name "$NSG_NAME" --query "[?name=='$SSH_RULE'] | length(@)" -o tsv)"
+          [[ "$remaining" == 0 ]] || { echo "::error::Rule $SSH_RULE is still there: remove it by hand"; exit 1; }
+          echo "SSH rule $SSH_RULE removed"
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### ${{ job.status == 'success' && 'Deployed' || 'Deploy failed:' }} \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "VM: \`$VM_NAME\` ($HOST) · Images: \`${REGISTRY:-ghcr.io}/helpdesk-{api,web}:$VERSION\` · App: http://$HOST" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

@@ -2,6 +2,7 @@
 # of a release (release.yml).
 #
 #   Lint     ruff (Python) · Biome + TypeScript (frontend) · hadolint (Dockerfiles) · terraform fmt/validate
+#            · actionlint + shellcheck (these workflows)
 #   Test     backend unit · backend integration against PostgreSQL · frontend unit
 #   Images   build the API and web images, start them as the production stack and run the
 #            end-to-end smoke test, then publish them to GitHub Container Registry:
@@ -99,6 +100,16 @@ jobs:
       - name: Validate
         run: terraform validate
 
+  lint-workflows:
+    name: Lint workflows (actionlint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Checks syntax, expressions and permissions of .github/workflows, and every run: script
+      # with shellcheck (the CD workflow is mostly shell).
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
   # ---------------------------------------------------------------- Test ----
   test-backend-unit:
     name: Backend unit tests
@@ -168,7 +179,7 @@ jobs:
   # -------------------------------------------------------------- Images ----
   images:
     name: Build, test and publish images
-    needs: [lint-backend, lint-frontend, lint-dockerfiles, lint-terraform, test-backend-unit, test-backend-integration, test-frontend]
+    needs: [lint-backend, lint-frontend, lint-dockerfiles, lint-terraform, lint-workflows, test-backend-unit, test-backend-integration, test-frontend]
     runs-on: ubuntu-latest
     permissions:
       contents: read
