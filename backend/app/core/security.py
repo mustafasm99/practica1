@@ -11,6 +11,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -128,12 +129,20 @@ AdminUser = Annotated[User, Depends(get_admin_user)]  # platform operator
 TenantAdmin = Annotated[User, Depends(get_tenant_admin)]  # administrator of their own tenant
 
 
+def _is_same_origin(request: Request, origin: str) -> bool:
+    """The page and the API share scheme-less host:port, e.g. the web app's nginx proxying /api.
+    A page on another site cannot make its Origin match this request's Host."""
+    return urlsplit(origin).netloc.lower() == (request.headers.get("host") or "").lower()
+
+
 async def require_trusted_origin(request: Request, call_next):
     """CSRF guard for cookie auth: browsers always send Origin on cross-origin writes, so a foreign
-    Origin is rejected. Requests without Origin (curl, servers) carry no browser cookie risk."""
+    Origin is rejected. Allowed: the same origin as the API, or one listed in CORS_ORIGINS.
+    Requests without Origin (curl, servers) carry no browser cookie risk."""
     origin = request.headers.get("origin")
-    if request.method in UNSAFE_METHODS and origin and origin not in settings.CORS_ORIGINS:
-        logger.warning("Rejected %s %s from untrusted origin", request.method, request.url.path)
+    if request.method in UNSAFE_METHODS and origin and origin not in settings.CORS_ORIGINS and not _is_same_origin(request, origin):
+        # The origin is a public page address, safe to log; it is what to add to CORS_ORIGINS.
+        logger.warning("Rejected %s %s from untrusted origin %r (allowed: same origin or CORS_ORIGINS)", request.method, request.url.path, origin[:200])
         return JSONResponse(status_code=status.HTTP_403_FORBIDDEN, content={"detail": {"code": "untrusted_origin", "message": "Request origin is not allowed"}})
     return await call_next(request)
 

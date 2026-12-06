@@ -51,3 +51,13 @@ async def test_admin_emails_become_admin(anon):
 async def test_foreign_origin_write_is_rejected(anon):
     response = await anon.post("/api/v1/auth/sign-in", json={"email": "a@example.com", "password": "x"}, headers={"Origin": "https://evil.example"})
     assert response.status_code == 403 and response.json()["detail"]["code"] == "untrusted_origin"
+
+
+async def test_same_origin_write_is_allowed(client, anon):
+    """Behind the web app's proxy the page and the API share one origin, whatever its host name."""
+    for origin in ("http://testserver", "http://TESTSERVER"):
+        response = await anon.post("/api/v1/auth/sign-in", json={"email": "alice@example.com", "password": PASSWORD}, headers={"Origin": origin})
+        assert response.status_code == 200, origin
+    # Same host name on another port is another origin.
+    other_port = await anon.post("/api/v1/auth/sign-in", json={"email": "alice@example.com", "password": PASSWORD}, headers={"Origin": "http://testserver:9999"})
+    assert other_port.status_code == 403
