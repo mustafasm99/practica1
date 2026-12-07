@@ -32,6 +32,17 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_subject" {
+  description = <<-EOT
+    The "sub" claim GitHub puts in the job's OIDC token, if it isn't the classic
+    repo:OWNER/REPO:environment:ENV. Newer repositories send one with IDs, e.g.
+    repo:octocat@123/helpdesk@456:environment:production. The exact value is in the
+    AADSTS700213 error of a failed sign-in. Null: the classic format.
+  EOT
+  type        = string
+  default     = null
+}
+
 variable "github_environment" {
   description = "Only jobs that run in this GitHub environment may sign in as the deploy identity."
   type        = string

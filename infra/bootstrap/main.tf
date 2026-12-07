@@ -82,7 +82,7 @@ resource "azurerm_federated_identity_credential" "github" {
   parent_id = azurerm_user_assigned_identity.github[0].id
   audience  = ["api://AzureADTokenExchange"]
   issuer    = "https://token.actions.githubusercontent.com"
-  subject   = "repo:${var.github_repository}:environment:${var.github_environment}"
+  subject   = coalesce(var.github_oidc_subject, "repo:${var.github_repository}:environment:${var.github_environment}")
 }
 
 # The pipeline reads and locks the state: blob data access to the state container only,

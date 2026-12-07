@@ -288,7 +288,7 @@ Screenshots:
 
 | Problem | Fix |
 |---------|-----|
-| `AADSTS700213: No matching federated identity record` | The job isn't in the `production` environment, or `github_repository` in the bootstrap doesn't match `OWNER/REPO` exactly (case matters) |
+| `AADSTS700213: No matching federated identity record` | The error shows the subject GitHub sent. If it has IDs (`repo:owner@123/repo@456:environment:production`), GitHub uses the newer subject format for your account: apply the bootstrap again with `-var "github_oidc_subject=<that exact subject>"`. Otherwise the job isn't in the `production` environment, or `github_repository` doesn't match `OWNER/REPO` exactly (case matters). |
 | `AuthorizationFailed` in the audit | `cicd_principal_id` is missing from `terraform.tfvars`, or `terraform apply` hasn't run since. Role assignments take 1–2 minutes to apply. |
 | `403 AuthorizationPermissionMismatch` on `terraform init` | The bootstrap wasn't applied with `github_repository`, or the role is still propagating |
 | Audit blocked, but nobody changed anything | Terraform code changed on `main` and wasn't applied yet. Run `terraform apply` in `infra/`. |

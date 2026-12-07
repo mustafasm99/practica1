@@ -1,0 +1,81 @@
+﻿azurerm_resource_group.main: Creating...
+azurerm_resource_group.main: Still creating... [00m10s elapsed]
+azurerm_resource_group.main: Still creating... [00m20s elapsed]
+azurerm_resource_group.main: Creation complete after 22s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg]
+module.cicd_access[0].azurerm_role_assignment.reader: Creating...
+azurerm_resource_group_policy_assignment.eu_only: Creating...
+module.cicd_access[0].azurerm_role_definition.deployer: Creating...
+module.network.azurerm_virtual_network.main: Creating...
+module.network.azurerm_route_table.public: Creating...
+module.network.azurerm_route_table.private: Creating...
+module.persistence.azurerm_managed_disk.data: Creating...
+module.network.azurerm_network_security_group.private: Creating...
+module.network.azurerm_network_security_group.public: Creating...
+module.cicd_access[0].azurerm_role_definition.deployer: Creation complete after 2s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/providers/Microsoft.Authorization/roleDefinitions/961282a6-4163-85cc-82d8-6aec6f5936f8|/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg]
+module.cicd_access[0].azurerm_role_assignment.deployer: Creating...
+module.persistence.azurerm_managed_disk.data: Creation complete after 3s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Compute/disks/helpdesk-lab-data-disk]
+module.network.azurerm_route_table.private: Creation complete after 7s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/routeTables/helpdesk-lab-private-rt]
+module.network.azurerm_network_security_group.public: Creation complete after 7s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/networkSecurityGroups/helpdesk-lab-public-nsg]
+module.network.azurerm_route_table.public: Creation complete after 7s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/routeTables/helpdesk-lab-public-rt]
+module.network.azurerm_network_security_group.private: Creation complete after 7s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/networkSecurityGroups/helpdesk-lab-private-nsg]
+module.network.azurerm_virtual_network.main: Creation complete after 9s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/virtualNetworks/helpdesk-lab-vnet]
+module.network.azurerm_subnet.public: Creating...
+module.network.azurerm_subnet.private: Creating...
+module.cicd_access[0].azurerm_role_assignment.reader: Still creating... [00m10s elapsed]
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [00m10s elapsed]
+module.cicd_access[0].azurerm_role_assignment.deployer: Still creating... [00m10s elapsed]
+module.network.azurerm_subnet.public: Creation complete after 4s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/virtualNetworks/helpdesk-lab-vnet/subnets/helpdesk-lab-public]
+module.network.azurerm_subnet_route_table_association.public: Creating...
+module.network.azurerm_subnet_network_security_group_association.public: Creating...
+module.network.azurerm_subnet.private: Creation complete after 7s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/virtualNetworks/helpdesk-lab-vnet/subnets/helpdesk-lab-private]
+module.network.azurerm_subnet_route_table_association.private: Creating...
+module.network.azurerm_subnet_network_security_group_association.private: Creating...
+module.cicd_access[0].azurerm_role_assignment.reader: Still creating... [00m20s elapsed]
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [00m20s elapsed]
+module.network.azurerm_subnet_route_table_association.public: Creation complete after 7s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/virtualNetworks/helpdesk-lab-vnet/subnets/helpdesk-lab-public]
+module.cicd_access[0].azurerm_role_assignment.deployer: Still creating... [00m20s elapsed]
+module.network.azurerm_subnet_network_security_group_association.public: Still creating... [00m10s elapsed]
+module.network.azurerm_subnet_network_security_group_association.public: Creation complete after 11s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/virtualNetworks/helpdesk-lab-vnet/subnets/helpdesk-lab-public]
+module.cicd_access[0].azurerm_role_assignment.deployer: Creation complete after 22s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Authorization/roleAssignments/e1ea0375-9c00-e62f-0965-3e7a9ff204ad]
+module.cicd_access[0].azurerm_role_assignment.reader: Creation complete after 25s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Authorization/roleAssignments/082c2cb4-fd3f-2ae0-f6a5-e1076afb8013]
+module.network.azurerm_subnet_network_security_group_association.private: Still creating... [00m10s elapsed]
+module.network.azurerm_subnet_route_table_association.private: Still creating... [00m10s elapsed]
+module.network.azurerm_subnet_network_security_group_association.private: Creation complete after 12s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/virtualNetworks/helpdesk-lab-vnet/subnets/helpdesk-lab-private]
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [00m30s elapsed]
+module.network.azurerm_subnet_route_table_association.private: Creation complete after 16s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/virtualNetworks/helpdesk-lab-vnet/subnets/helpdesk-lab-private]
+module.compute.azurerm_public_ip.app: Creating...
+module.compute.azurerm_public_ip.app: Creation complete after 2s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/publicIPAddresses/helpdesk-lab-app-ip]
+module.compute.azurerm_network_interface.app: Creating...
+module.compute.azurerm_network_interface.app: Creation complete after 2s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Network/networkInterfaces/helpdesk-lab-app-nic]
+module.compute.azurerm_linux_virtual_machine.app: Creating...
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [00m40s elapsed]
+module.compute.azurerm_linux_virtual_machine.app: Still creating... [00m10s elapsed]
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [00m50s elapsed]
+module.compute.azurerm_linux_virtual_machine.app: Still creating... [00m20s elapsed]
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [01m00s elapsed]
+module.compute.azurerm_linux_virtual_machine.app: Still creating... [00m30s elapsed]
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [01m10s elapsed]
+module.compute.azurerm_linux_virtual_machine.app: Still creating... [00m40s elapsed]
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [01m20s elapsed]
+module.compute.azurerm_linux_virtual_machine.app: Still creating... [00m50s elapsed]
+module.compute.azurerm_linux_virtual_machine.app: Creation complete after 51s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Compute/virtualMachines/helpdesk-lab-app-vm]
+module.persistence.azurerm_virtual_machine_data_disk_attachment.data: Creating...
+azurerm_resource_group_policy_assignment.eu_only: Still creating... [01m30s elapsed]
+module.persistence.azurerm_virtual_machine_data_disk_attachment.data: Creation complete after 5s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Compute/virtualMachines/helpdesk-lab-app-vm/dataDisks/helpdesk-lab-data-disk]
+azurerm_resource_group_policy_assignment.eu_only: Creation complete after 1m38s [id=/subscriptions/e31495ed-178b-4d70-8f69-3aa8ed047743/resourceGroups/helpdesk-lab-rg/providers/Microsoft.Authorization/policyAssignments/helpdesk-lab-allowed-locations]
+
+Apply complete! Resources: 21 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+app_url = "http://158.158.52.95"
+data_disk = "helpdesk-lab-data-disk (16 GB)"
+location = "spaincentral"
+private_nsg_name = "helpdesk-lab-private-nsg"
+public_ip = "158.158.52.95"
+public_nsg_name = "helpdesk-lab-public-nsg"
+resource_group = "helpdesk-lab-rg"
+ssh_command = "ssh deploy@158.158.52.95"
+vm_name = "helpdesk-lab-app-vm"
+vm_size = "Standard_D2s_v4"
+vnet_name = "helpdesk-lab-vnet"
