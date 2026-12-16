@@ -4,6 +4,10 @@
 **Course:** Cloud Computing: Fundamentos e Infraestructuras — Prácticas
 **Milestone:** Hito 1 — Definición del Proyecto, Modelo de Negocio y Arquitectura
 
+**Documentation:** [docs/](docs/README.md): [Cloud](docs/Cloud.md) ·
+[Infrastructure](docs/Infrastructure.md) · [Terraform](docs/Terraform.md) · [CI](docs/CI.md) ·
+[CD](docs/CD.md) · [Rate limiting](docs/RateLimit.md)
+
 ---
 
 ## 1. Domain Description
@@ -177,6 +181,8 @@ Cross-tenant access returns `404` (not `403`) to avoid leaking resource existenc
 ## 10. Getting Started
 
     docker compose up --build
+
+More in [backend/README.md](backend/README.md) (local development, tests) and [docs/](docs/README.md).
 
 ---
 

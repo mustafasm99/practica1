@@ -7,7 +7,7 @@
 | [Terraform.md](Terraform.md) | How the infrastructure code is organised: stacks, modules, state and locking, workflow |
 | [CI.md](CI.md) | Continuous integration: lint, tests, image build and end-to-end smoke test |
 | [CD.md](CD.md) | Continuous deployment: drift audit, deploy, rollback, secrets, least privilege, GDPR |
-| [RateLimit.md](RateLimit.md) | API rate limiting: how it works, settings, client IP trust, scaling out |
+| [RateLimit.md](RateLimit.md) | API rate limiting: how it works, settings, client IP trust, scaling out, and a script to test it locally |
 
 Also: [project definition](../readME.md) · [infra setup and Reconciler experiment](../infra/README.md) · [deploying by hand](../deploy/README.md)
 

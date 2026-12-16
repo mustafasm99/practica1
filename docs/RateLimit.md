@@ -135,10 +135,37 @@ Counters are lost when the API restarts (each deploy). For a rate limit that is 
 [conftest.py](../backend/tests/conftest.py) clears the counters before each test, so tests never
 throttle each other.
 
-Try it against a running stack:
+## 7. Test it on your machine
 
-```bash
-for i in $(seq 1 305); do curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/api/v1/auth/me; done | sort | uniq -c
-#    300 401
-#      5 429
+[scripts/rate_limit_test.py](../scripts/rate_limit_test.py) checks the limit of a running stack.
+It uses only the Python standard library, so there is nothing to install.
+
+```powershell
+docker compose up --build -d
+python scripts/rate_limit_test.py --forged          # through nginx: http://127.0.0.1:8080
 ```
+
+It reads the limit from the headers, sends enough parallel requests to go past it, then checks:
+the 429 body and `Retry-After`, that `/health` still answers, and (`--forged`) that a made-up
+`X-Forwarded-For` doesn't get a fresh limit. `--wait` also waits out the window and checks access
+comes back. Exit code 1 if any check fails.
+
+To test quickly against the dev server, give it a low limit:
+
+```powershell
+cd backend
+$env:RATE_LIMIT_DEFAULT = "20/minute"; uvicorn app.main:app --port 8000
+python ../scripts/rate_limit_test.py http://127.0.0.1:8000 --wait
+```
+
+| Option | |
+|--------|---|
+| `base_url` | Stack to test (default `http://127.0.0.1:8080`) |
+| `--path` | Endpoint to call (default `/api/v1/auth/me`; its 401 is fine) |
+| `-n`, `-c` | Number of requests (default: what's left + 5) and how many run in parallel (default 10) |
+| `--forged` | Check forged `X-Forwarded-For`. Only meaningful through nginx: uvicorn alone trusts it from 127.0.0.1, and the script prints a NOTE instead of failing. |
+| `--wait` | Wait `Retry-After` seconds, then check requests are allowed again |
+
+Use `127.0.0.1`, not `localhost`: on Windows, `localhost` tries IPv6 first and each request takes
+seconds. After a run, your IP stays throttled for up to a minute. Against the deployed app it uses
+up the limit for everyone behind your IP, so run it there only when that's fine.
