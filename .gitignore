@@ -14,3 +14,4 @@ backend/logs/
 deploy/.env
 deploy/.release
 deploy/backups/
+docs/guide
