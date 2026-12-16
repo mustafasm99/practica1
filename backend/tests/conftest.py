@@ -19,6 +19,7 @@ os.environ.update(
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
+from app.core.rate_limit import api_limiter  # noqa: E402
 from app.core.security import login_limiter  # noqa: E402
 from app.db.engin import database  # noqa: E402
 from app.db.migrate import downgrade_to_base, upgrade_to_head  # noqa: E402
@@ -48,6 +49,7 @@ def db_url(tmp_path) -> str:
 async def db(db_url):
     await database.rebind(db_url)
     login_limiter.reset()
+    await api_limiter.reset()
     yield database
     await database.engine.dispose()
 

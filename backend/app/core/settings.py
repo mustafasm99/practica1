@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     LOGIN_ATTEMPTS_PER_WINDOW: int = 10
     LOGIN_WINDOW_SECONDS: int = 300
 
+    # API-wide limit per client IP, in limits syntax ("300/minute", "10/second;300/minute").
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_DEFAULT: str = "300/minute"
+    # memory:// counts per process; set redis://host:6379 when running several workers or tasks.
+    RATE_LIMIT_STORAGE_URI: str = "memory://"
+
     model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", env_ignore_empty=True, extra="ignore", case_sensitive=True)
 
     @field_validator("CORS_ORIGINS", mode="before")

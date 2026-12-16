@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 
 from app.core.errors import install_error_handlers
+from app.core.rate_limit import rate_limit
 from app.core.security import require_trusted_origin
 from app.core.settings import settings
 from app.db.engin import database
@@ -36,8 +37,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Added before CORS so it runs inside it: rejected requests still carry CORS headers.
+# Added before CORS so they run inside it: rejected requests still carry CORS headers.
 app.middleware("http")(require_trusted_origin)
+app.middleware("http")(rate_limit)  # runs before the origin check, so rejected spam is counted too
 
 app.add_middleware(
     CORSMiddleware,
