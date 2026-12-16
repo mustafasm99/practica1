@@ -165,7 +165,31 @@ python ../scripts/rate_limit_test.py http://127.0.0.1:8000 --wait
 | `-n`, `-c` | Number of requests (default: what's left + 5) and how many run in parallel (default 10) |
 | `--forged` | Check forged `X-Forwarded-For`. Only meaningful through nginx: uvicorn alone trusts it from 127.0.0.1, and the script prints a NOTE instead of failing. |
 | `--wait` | Wait `Retry-After` seconds, then check requests are allowed again |
+| `--timeout` | Seconds to wait for each answer (default 10) |
+| `--max-errors` | Stop sending after this many connection errors (default 10), so a dead server or network isn't hammered |
 
 Use `127.0.0.1`, not `localhost`: on Windows, `localhost` tries IPv6 first and each request takes
 seconds. After a run, your IP stays throttled for up to a minute. Against the deployed app it uses
 up the limit for everyone behind your IP, so run it there only when that's fine.
+
+## 8. Load test the deployed app
+
+To see the deployed app block real traffic, run the [Locust](https://locust.io) load test in
+[loadtest/](../loadtest/README.md): the first ~300 requests in a minute get through, the rest get **429**.
+
+```powershell
+pip install -r loadtest/requirements.txt
+locust -f loadtest/locustfile.py --host http://<VM IP>        # web UI on http://localhost:8089
+```
+
+Pick **RateLimitProbe** and **10 users** (= 10 requests/s, twice the limit). The Charts tab shows
+blocked requests as failures, and the console prints a summary when the test stops. A second
+scenario, **HelpdeskUser**, simulates signed-in agents using the app.
+See [loadtest/README.md](../loadtest/README.md) for all options.
+
+**From GitHub:** some networks (antivirus, router or campus firewalls) cut the connection after
+~100 quick requests, so every request times out and other sites stop loading for a few minutes.
+That's the local network, not the app. Run the same test from a GitHub runner instead:
+**Actions → Load test → Run workflow** ([load-test.yml](../.github/workflows/load-test.yml)) with
+`host` = `http://<VM IP>`. The run summary shows allowed vs blocked requests, fails if nothing was
+blocked, and attaches Locust's HTML report.

@@ -26,14 +26,15 @@ server, start it with a low limit:  RATE_LIMIT_DEFAULT=20/minute uvicorn app.mai
 """
 
 import argparse
+import http.client
 import json
 import sys
+import threading
 import time
-import urllib.error
-import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 
 @dataclass
@@ -43,15 +44,39 @@ class Reply:
     body: str = ""
 
 
-def send(url: str, headers: dict[str, str] | None = None, timeout: float = 10) -> Reply:
-    request = urllib.request.Request(url, headers={"User-Agent": "rate-limit-test", **(headers or {})})
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return Reply(response.status, {k.lower(): v for k, v in response.headers.items()}, response.read().decode(errors="replace"))
-    except urllib.error.HTTPError as error:  # 4xx/5xx still carry headers and a body
-        return Reply(error.code, {k.lower(): v for k, v in error.headers.items()}, error.read().decode(errors="replace"))
-    except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
-        return Reply(0, body=str(getattr(error, "reason", error)))
+TIMEOUT = 10.0  # seconds per request, set from --timeout
+_local = threading.local()  # one kept-alive connection per thread and host
+
+
+def _connection(scheme: str, netloc: str) -> http.client.HTTPConnection:
+    """Reuses a connection per thread, as a browser does. Opening a new TCP connection for every
+    request makes hundreds in seconds, which home routers and firewalls may block as a flood."""
+    connections = _local.__dict__.setdefault("connections", {})
+    key = (scheme, netloc)
+    if key not in connections:
+        cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+        connections[key] = cls(netloc, timeout=TIMEOUT)
+    return connections[key]
+
+
+def send(url: str, headers: dict[str, str] | None = None) -> Reply:
+    parts = urlsplit(url)
+    target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    for attempt in (1, 2):  # a kept-alive connection the server already closed: reconnect once
+        connection = _connection(parts.scheme, parts.netloc)
+        try:
+            connection.request("GET", target, headers={"User-Agent": "rate-limit-test", **(headers or {})})
+            response = connection.getresponse()
+            body = response.read().decode(errors="replace")
+            return Reply(response.status, {k.lower(): v for k, v in response.getheaders()}, body)
+        except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError) as error:
+            connection.close()
+            if attempt == 2:
+                return Reply(0, body=str(error))
+        except (TimeoutError, OSError, http.client.HTTPException) as error:
+            connection.close()
+            return Reply(0, body=str(error) or type(error).__name__)
+    return Reply(0, body="unreachable")
 
 
 class Report:
@@ -82,7 +107,13 @@ def main() -> int:
     parser.add_argument("--forged", action="store_true", help="also check that a forged X-Forwarded-For gets no fresh limit")
     parser.add_argument("--wait", action="store_true", help="after being throttled, wait Retry-After and check access comes back")
     parser.add_argument("--max", type=int, default=5000, help="safety cap on requests sent (default: 5000)")
+    parser.add_argument("--timeout", type=float, default=10, help="seconds to wait for each answer (default: 10)")
+    parser.add_argument("--max-errors", type=int, default=10, help="stop sending after this many connection errors (default: 10)")
     args = parser.parse_args()
+
+    global TIMEOUT
+    TIMEOUT = args.timeout
+    sys.stdout.reconfigure(line_buffering=True)  # show progress even when piped to a file
 
     base = args.base_url.rstrip("/")
     url = base + args.path
@@ -109,14 +140,34 @@ def main() -> int:
         return 1
     print(f"\n2. Sending {total} requests, {args.concurrency} at a time")
     started = time.perf_counter()
+    stop = threading.Event()  # set once the server stops answering: don't keep hammering it
+    errors: list[tuple[int, float, str]] = []  # (request number, seconds since start, reason)
+    lock = threading.Lock()
+
+    def one(number: int) -> Reply | None:
+        if stop.is_set():
+            return None
+        reply = send(url)
+        if reply.status == 0:
+            with lock:
+                errors.append((number, time.perf_counter() - started, reply.body))
+                if len(errors) >= args.max_errors:
+                    stop.set()
+        return reply
+
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-        replies = list(pool.map(lambda _: send(url), range(total)))
+        replies = [r for r in pool.map(one, range(1, total + 1)) if r is not None]
     elapsed = time.perf_counter() - started
     counts = Counter(r.status for r in replies)
     report.info("answers: " + ", ".join(f"{count} x HTTP {status or 'error'}" for status, count in sorted(counts.items())) + f"  in {elapsed:.1f} s")
     throttled = [r for r in replies if r.status == 429]
-    allowed = total - len(throttled) - counts.get(0, 0)
-    report.check(counts.get(0, 0) == 0, "no connection errors")
+    allowed = len(replies) - len(throttled) - counts.get(0, 0)
+    if not report.check(not errors, "no connection errors"):
+        number, at, reason = min(errors)
+        answered = len(replies) - len(errors)
+        report.info(f"first error at request #{number}, {at:.1f} s in: {reason}")
+        report.info(f"{answered} requests were answered before that" + (f"; stopped after {len(errors)} errors (--max-errors)" if stop.is_set() else ""))
+        report.info("The server or the network stopped answering. Check /health in a browser, and the VM in the Azure Portal.")
     report.check(bool(throttled), "requests over the limit get HTTP 429")
     if left is not None and args.requests is None:
         # Other clients behind the same IP (or earlier runs) may have used some of the window.
@@ -147,7 +198,9 @@ def main() -> int:
         a = send(url, {"X-Forwarded-For": "203.0.113.1"})
         b = send(url, {"X-Forwarded-For": "203.0.113.2"})
         fresh = a.status != 429 or b.status != 429
-        if fresh and "uvicorn" in a.headers.get("server", "").lower():
+        if 0 in (a.status, b.status):
+            report.check(False, "could not reach the server for this check", a.body or b.body)
+        elif fresh and "uvicorn" in a.headers.get("server", "").lower():
             # No nginx in front: uvicorn trusts X-Forwarded-For from 127.0.0.1 by design.
             print(f"  NOTE  made-up addresses got a fresh limit (HTTP {a.status}, {b.status}), as expected without nginx:")
             report.info("uvicorn alone trusts X-Forwarded-For from 127.0.0.1. Test through nginx (:8080) for a real result.")
