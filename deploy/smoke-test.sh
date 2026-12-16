@@ -84,4 +84,13 @@ expect 401 "signed-out session is rejected"
 request anon GET /tickets
 expect 200 "web app serves client routes"
 
+# A client must not escape the rate limit by inventing an X-Forwarded-For: two requests with
+# different made-up addresses still count against the same (real) client.
+remaining() { curl -sS -o /dev/null -D - -H "X-Forwarded-For: $1" "$BASE/api/v1/auth/me" | tr -d '\r' | sed -n 's/^x-ratelimit-remaining: *//Ip'; }
+first="$(remaining 203.0.113.1)"
+second="$(remaining 203.0.113.2)"
+[[ -n "$first" && -n "$second" ]] || fail "API responses carry no X-RateLimit-Remaining header"
+((second < first)) || fail "a forged X-Forwarded-For got a fresh rate limit ($first, then $second)"
+ok "rate limit ignores forged X-Forwarded-For"
+
 echo "Smoke test passed: $passed checks"

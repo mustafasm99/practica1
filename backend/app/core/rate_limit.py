@@ -2,7 +2,8 @@
 
 Keyed by IP, not by session token: a token in the request is unverified at this point, so keying
 on it would let a client dodge the limit by sending a fresh made-up token each time. The client IP
-comes from uvicorn's --proxy-headers, i.e. the load balancer's X-Forwarded-For.
+comes from uvicorn's --proxy-headers: the X-Forwarded-For that nginx (frontend/nginx.conf) sets to
+the address it saw, overwriting anything the client sent.
 
 Health probes are exempt. Sign-in also has its own stricter per-email limiter in app.core.security.
 
